@@ -19,7 +19,7 @@ const CLOUD_KEY='sb_publishable_fMp2pAcRUoNG71msVW4KFQ_kS6Mmm3o';
     try{return await fn();}catch(e){status(e.message.includes('CONFLICT')?'Conflito de edição. Baixe um backup do rascunho e atualize os dados antes de tentar novamente.':'Falha ao salvar online. O rascunho foi mantido neste aparelho.',true);toast(e.message);return null;}
     finally{busy=false;panels.forEach(panel=>panel.inert=false);document.body.classList.remove('cloud-busy');}
   }
-  function cache(){try{localStorage.setItem(KEY,JSON.stringify(plans));localStorage.setItem(CONFIG,JSON.stringify({pdvs:PDVS,catalog:CATALOG}));}catch{status('Online. Falha ao manter a cópia local.',true);}}
+  function cache(){try{localStorage.setItem(KEY,JSON.stringify(plans));localStorage.setItem(CONFIG,JSON.stringify({pdvs:PDVS,catalog:CATALOG,labels:displayLabels}));}catch{status('Online. Falha ao manter a cópia local.',true);}}
   const originalPersist=persistDraft;
   persistDraft=()=>{originalPersist();dirty=true;try{const base=bases.get(plan.id);localStorage.setItem(META,JSON.stringify({id:plan.id,base:base||null}));}catch{}status('Alterações em rascunho · toque em Salvar para enviar ao banco.');};
   function rememberCurrent(){originalPersist();try{localStorage.setItem(META,JSON.stringify({id:plan.id,base:bases.get(plan.id)||null}));}catch{}}
@@ -29,7 +29,7 @@ const CLOUD_KEY='sb_publishable_fMp2pAcRUoNG71msVW4KFQ_kS6Mmm3o';
   async function loadCloud(preserveDraft=false){
     const [configs,rows]=await Promise.all([api('production_config?select=data,revision&id=eq.true'),allPlans()]);
     if(!configs.length)throw Error('O cadastro inicial ainda não está disponível.');
-    const conf=configs[0];configRevision=conf.revision;PDVS.splice(0,PDVS.length,...conf.data.pdvs);CATALOG.splice(0,CATALOG.length,...conf.data.catalog);
+    const conf=configs[0];configRevision=conf.revision;displayLabels=conf.data.labels||{};PDVS.splice(0,PDVS.length,...conf.data.pdvs);CATALOG.splice(0,CATALOG.length,...conf.data.catalog);
     bases.clear();rows.forEach(r=>bases.set(r.id,structuredClone(r)));plans=rows.map(r=>structuredClone(r.data));
     let restored=false;
     if(preserveDraft){try{const meta=JSON.parse(localStorage.getItem(META)||'null'),draft=JSON.parse(localStorage.getItem(DRAFT)||'null');
@@ -53,7 +53,7 @@ const CLOUD_KEY='sb_publishable_fMp2pAcRUoNG71msVW4KFQ_kS6Mmm3o';
     const base=bases.get(plan.id);if(!base)throw Error('O ADM precisa salvar este plano online antes do apontamento.');
     const changes={},expected={};CATALOG.forEach(c=>c.products.forEach(p=>{const value=plan.actual?.[p.id]?.[kitchenStore]??null,previous=base.data.actual?.[p.id]?.[kitchenStore]??null;if(value!==previous){changes[p.id]=value;expected[p.id]=previous;}}));
     if(!Object.keys(changes).length){toast('Nenhuma alteração pendente nesta loja.');return;}
-    const store=kitchenStore,row=await mutate('actual',{id:plan.id,store,changes,expected});mergeSaved(row,true,store);$('#kitchenSaveState').textContent='Produção desta loja salva no Supabase.';toast('Produção de '+PDVS[store]+' salva online.');
+    const store=kitchenStore,row=await mutate('actual',{id:plan.id,store,changes,expected});mergeSaved(row,true,store);$('#kitchenSaveState').textContent='Produção desta loja salva no Supabase.';toast('Produção de '+pdvName(store)+' salva online.');
   });
   const originalSetProfile=setProfile;
   setProfile=profile=>{if(!ready){toast('Aguarde a conexão com o banco.');return;}originalSetProfile(profile);$('#cloudMigrate').hidden=profile!=='admin';};
@@ -63,10 +63,10 @@ const CLOUD_KEY='sb_publishable_fMp2pAcRUoNG71msVW4KFQ_kS6Mmm3o';
   $('#historyList').onclick=e=>{if(e.target.dataset.open){if(dirty&&!confirm('Há alterações em rascunho. Abrir outro plano? Baixe um backup ou salve antes de continuar.'))return;plan=structuredClone(plans.find(p=>p.id===e.target.dataset.open));plan.actual??={};dirty=false;rememberCurrent();editor();}
     if(e.target.dataset.delete)operation(async()=>{requireAdmin();const id=e.target.dataset.delete;if(!confirm('Excluir este plano do histórico online?'))return;await mutate('delete',{id,revision:bases.get(id)?.revision});plans=plans.filter(p=>p.id!==id);bases.delete(id);if(plan.id===id){plan=fresh();dirty=false;rememberCurrent();}cache();history();toast('Plano removido do histórico online.');});};
   $('#applyImport').onclick=()=>operation(async()=>{requireAdmin();if(!pendingImport)return;if(dirty&&!confirm('Substituir o rascunho pelo plano importado? Salve ou baixe um backup antes de continuar.'))return;const next=pendingImport.plan;await savePlanned(next);workMode='planning';filter='Todas';$('#search').value='';$('#importDialog').close();pendingImport=null;editor();});
-  async function saveConfig(pdvs,catalog){requireAdmin();const row=await mutate('config',{revision:configRevision,data:{pdvs,catalog}});configRevision=row.revision;PDVS.splice(0,PDVS.length,...row.data.pdvs);CATALOG.splice(0,CATALOG.length,...row.data.catalog);cache();status('Cadastros salvos no Supabase.');}
+  async function saveConfig(pdvs,catalog){requireAdmin();const row=await mutate('config',{revision:configRevision,data:{pdvs,catalog}});configRevision=row.revision;displayLabels=row.data.labels||{};PDVS.splice(0,PDVS.length,...row.data.pdvs);CATALOG.splice(0,CATALOG.length,...row.data.catalog);cache();status('Cadastros salvos no Supabase.');}
   $('#categoryForm').onsubmit=e=>{e.preventDefault();operation(async()=>{requireAdmin();const name=$('#categoryName').value.trim(),next=CategoryCatalog.add(CATALOG,name);await saveConfig(PDVS,next);$('#categoryForm').reset();manage();$('#productCategory').value=String(CATALOG.findIndex(c=>CategoryCatalog.key(c.name)===CategoryCatalog.key(name)));toast('Categoria cadastrada online.');});};
-  $('#productForm').onsubmit=e=>{e.preventDefault();operation(async()=>{requireAdmin();const name=$('#productName').value.trim(),category=Number($('#productCategory').value);if(!name)return;if(CATALOG.some(c=>c.products.some(p=>normalize(p.name)===normalize(name))))throw Error('Já existe um produto com esse nome.');const next=structuredClone(CATALOG);next[category].products.push({id:uuid(),name:name.toLocaleUpperCase('pt-BR'),example:[]});await saveConfig(PDVS,next);$('#productForm').reset();manage();toast('Produto cadastrado online.');});};
-  $('#clientForm').onsubmit=e=>{e.preventDefault();operation(async()=>{requireAdmin();const name=$('#clientName').value.trim();if(!name)return;if(PDVS.some(n=>normalize(n)===normalize(name)))throw Error('Já existe um cliente com esse nome.');await saveConfig([...PDVS,name],CATALOG);$('#clientForm').reset();manage();toast('Cliente cadastrado online.');});};
+  $('#productForm').onsubmit=e=>{e.preventDefault();operation(async()=>{requireAdmin();const name=$('#productName').value.trim(),category=Number($('#productCategory').value);if(!name)return;if(CATALOG.some(c=>c.products.some(p=>productMatches(p,name))))throw Error('Já existe um produto com esse nome.');const next=structuredClone(CATALOG);next[category].products.push({id:uuid(),name:name.toLocaleUpperCase('pt-BR'),example:[]});await saveConfig(PDVS,next);$('#productForm').reset();manage();toast('Produto cadastrado online.');});};
+  $('#clientForm').onsubmit=e=>{e.preventDefault();operation(async()=>{requireAdmin();const name=$('#clientName').value.trim();if(!name)return;if(PDVS.some((n,i)=>pdvMatches(i,name)))throw Error('Já existe um cliente com esse nome.');await saveConfig([...PDVS,name],CATALOG);$('#clientForm').reset();manage();toast('Cliente cadastrado online.');});};
   // Import is additive: no existing remote plan is overwritten by a device backup.
   async function migrateBackup(backup){
     requireAdmin();const names=backup.version===1?DEFAULT_PDVS:backup.pdvs,cats=backup.version===1?DEFAULT_CATALOG:backup.catalog;
@@ -94,6 +94,6 @@ const CLOUD_KEY='sb_publishable_fMp2pAcRUoNG71msVW4KFQ_kS6Mmm3o';
     }catch(error){ready=false;status('Não foi possível conectar ao banco. Seus dados locais foram preservados.',true);$('#profileLoad').textContent=error.message;$('#retryConnection').hidden=false;}
   }
   $('#retryConnection').onclick=enter;
-  window.ProductionCloud={api,operation,requireAdmin,assertClean(){requireAdmin();if(dirty)throw Error("Salve o rascunho do plano ou atualize os dados antes de usar a conferência.");},refresh:()=>loadCloud(false),accept:mergeSaved};
+  window.ProductionCloud={api,operation,requireAdmin,rename:(key,name)=>operation(async()=>{requireAdmin();const row=await mutate('rename',{key,name,revision:configRevision});configRevision=row.revision;displayLabels=row.data.labels||{};cache();manage();status('Nome atualizado no Supabase.');toast('Nome atualizado.');}),assertClean(){requireAdmin();if(dirty)throw Error("Salve o rascunho do plano ou atualize os dados antes de usar a conferência.");},refresh:()=>loadCloud(false),accept:mergeSaved};
   enter();
 })();
